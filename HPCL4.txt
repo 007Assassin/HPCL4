@@ -1,0 +1,255 @@
+Program 7:  Assume you have n robots which pick mangoes in a farm. Write a program to calculate the total number of mangoes picked by n robots parallely using MPI.
+#include <mpi.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+int main(int argc, char *argv[]) {
+    MPI_Init(&argc, &argv);
+    int rank, size, mangoes, total;
+
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &size);
+
+    srand(time(NULL) + rank);              // Unique seed per process
+    mangoes = 5 + rand() % 16;             // Random mangoes (5–20)
+    printf("Robot %d picked %d mangoes\n", rank, mangoes);
+
+    MPI_Reduce(&mangoes, &total, 1, MPI_INT, MPI_SUM, 0, MPI_COMM_WORLD);
+
+    if (rank == 0)
+        printf("\nTotal mangoes picked by %d robots = %d\n", size, total);
+
+    MPI_Finalize();
+    return 0;
+}
+Sample Output
+Robot 0 picked 18 mangoes
+Robot 1 picked 18 mangoes
+Robot 2 picked 18 mangoes
+Robot 3 picked 15 mangoes
+
+Total mangoes picked by 4 robots = 69
+
+sudo apt update
+sudo apt install mpich
+nano mangoes.c
+mpicc mangoes.c -o mangoes
+mpirun -np 4 ./mangoes
+
+Program 8: 
+Design a program that implements application of MPI Collective Communications.
+#include <mpi.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(int argc, char *argv[]) {
+    MPI_Init(&argc, &argv);
+    int rank, size;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &size);
+
+    if (rank == 0) printf("MPI Collectives demo with %d processes\n\n", size);
+
+    // --- Broadcast ---
+    int bval = (rank == 0) ? 123 : 0;
+    MPI_Bcast(&bval, 1, MPI_INT, 0, MPI_COMM_WORLD);
+    printf("[rank %d] bcast_val = %d\n", rank, bval);
+
+    // --- Scatter ---
+    int sval, *sbuf = NULL;
+    if (rank == 0) {
+        sbuf = malloc(size * sizeof(int));
+        for (int i = 0; i < size; i++) sbuf[i] = (i + 1) * 10;
+    }
+    MPI_Scatter(sbuf, 1, MPI_INT, &sval, 1, MPI_INT, 0, MPI_COMM_WORLD);
+    printf("[rank %d] scatter_val = %d\n", rank, sval);
+    if (sbuf) free(sbuf);
+
+    // --- Gather ---
+    int myval = rank * 10, *gbuf = NULL;
+    if (rank == 0) gbuf = malloc(size * sizeof(int));
+    MPI_Gather(&myval, 1, MPI_INT, gbuf, 1, MPI_INT, 0, MPI_COMM_WORLD);
+    if (rank == 0) {
+        printf("Gathered: ");
+        for (int i = 0; i < size; i++) printf("%d ", gbuf[i]);
+        printf("\n");
+        free(gbuf);
+    }
+
+    // --- Reduce (sum) ---
+    int sum, val = rank + 1;
+    MPI_Reduce(&val, &sum, 1, MPI_INT, MPI_SUM, 0, MPI_COMM_WORLD);
+    if (rank == 0) printf("Sum of (rank+1) = %d\n", sum);
+
+    // --- Allreduce (max) ---
+    int lval = rank * 2, gmax;
+    MPI_Allreduce(&lval, &gmax, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+    printf("[rank %d] max = %d\n", rank, gmax);
+
+    // --- Scan (prefix sum) ---
+    int scan;
+    MPI_Scan(&rank, &scan, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+    printf("[rank %d] prefix_sum = %d\n", rank, scan);
+
+    MPI_Finalize();
+    return 0;
+}
+
+Sample Output (4 Processes)
+MPI Collectives demo with 4 processes
+
+[rank 0] bcast_val = 123
+[rank 1] bcast_val = 123
+[rank 2] bcast_val = 123
+[rank 3] bcast_val = 123
+
+[rank 0] scatter_val = 10
+[rank 1] scatter_val = 20
+[rank 2] scatter_val = 30
+[rank 3] scatter_val = 40
+Gathered: 0 10 20 30
+
+Sum of (rank+1) = 10
+[rank 0] max = 6
+[rank 1] max = 6
+[rank 2] max = 6
+[rank 3] max = 6
+[rank 0] prefix_sum = 0
+[rank 1] prefix_sum = 1
+[rank 2] prefix_sum = 3
+[rank 3] prefix_sum = 6
+
+Commands to Run (Ubuntu)
+sudo apt install mpich
+mpicc program8.c -o program8
+mpirun -np 4 ./program8
+
+Program 9:  Implement Cartesian Virtual Topology in MPI.
+#include <mpi.h>
+#include <stdio.h>
+
+int main(int argc, char *argv[]) {
+    MPI_Init(&argc, &argv);
+    int rank, size;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &size);
+
+    // Create a 2D Cartesian grid
+    int dims[2] = {0, 0};
+    MPI_Dims_create(size, 2, dims);      // Let MPI decide grid dimensions
+    int periods[2] = {0, 0};             // No wrap-around
+    MPI_Comm cart;
+    MPI_Cart_create(MPI_COMM_WORLD, 2, dims, periods, 1, &cart);
+
+    if (cart == MPI_COMM_NULL) {
+        printf("[rank %d] Cartesian communicator not created\n", rank);
+        MPI_Finalize();
+        return 0;
+    }
+    // Get my (row, col) coordinates
+    int coords[2];
+    MPI_Cart_coords(cart, rank, 2, coords);
+    printf("[rank %d] coords = (%d, %d)\n", rank, coords[0], coords[1]);
+
+    // Find neighbors: up, down, left, right
+    int up, down, left, right;
+    MPI_Cart_shift(cart, 0, 1, &up, &down);    // vertical shift
+    MPI_Cart_shift(cart, 1, 1, &left, &right); // horizontal shift
+
+    printf("[rank %d] neighbors -> up:%d  down:%d  left:%d  right:%d\n",
+           rank, up, down, left, right);
+
+    MPI_Finalize();
+    return 0;
+}
+Sample Output (4 Processes)
+[rank 0] coords = (0,0)
+[rank 0] neighbors -> up:-2  down:2  left:-2  right:1
+
+[rank 1] coords = (0,1)
+[rank 1] neighbors -> up:-2  down:3  left:0  right:-2
+
+[rank 2] coords = (1,0)
+[rank 2] neighbors -> up:0  down:-2  left:-2  right:3
+
+[rank 3] coords = (1,1)
+[rank 3] neighbors -> up:1  down:-2  left:2  right:-2
+
+Commands to Compile and Run (Ubuntu)
+sudo apt install mpich
+mpicc program9.c -o program9
+mpirun -np 4 ./program9
+
+
+Program 10: Design a MPI program that uses blocking send/receive routines and nonblocking send/receive routines.
+#include <mpi.h>
+#include <stdio.h>
+
+int main(int argc, char *argv[]) {
+    MPI_Init(&argc, &argv);
+    int rank, size;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &size);
+
+    if (size < 2) {
+        if (rank == 0) printf("Run with at least 2 processes.\n");
+        MPI_Finalize();
+        return 0;
+    }
+    // ---------- BLOCKING SEND / RECEIVE ----------
+    if (rank == 0) {
+        int msg = 100;
+        printf("[Blocking] Rank 0 sending %d to rank 1\n", msg);
+        MPI_Send(&msg, 1, MPI_INT, 1, 0, MPI_COMM_WORLD);
+        printf("[Blocking] Rank 0 done sending\n");
+    } 
+    else if (rank == 1) {
+        int recv_msg;
+        MPI_Recv(&recv_msg, 1, MPI_INT, 0, 0, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+        printf("[Blocking] Rank 1 received %d from rank 0\n", recv_msg);
+    }
+
+    MPI_Barrier(MPI_COMM_WORLD);  // Synchronize
+
+    // ---------- NONBLOCKING SEND / RECEIVE ----------
+    if (rank == 0) {
+        int msg = 200;
+        MPI_Request req;
+        printf("[Nonblocking] Rank 0 sending %d to rank 1\n", msg);
+        MPI_Isend(&msg, 1, MPI_INT, 1, 1, MPI_COMM_WORLD, &req);
+
+        printf("[Nonblocking] Rank 0 doing other work...\n.....\n");
+        MPI_Wait(&req, MPI_STATUS_IGNORE);
+        printf("[Nonblocking] Rank 0 send completed\n");
+    } 
+    else if (rank == 1) {
+        int recv_msg;
+        MPI_Request req;
+        MPI_Irecv(&recv_msg, 1, MPI_INT, 0, 1, MPI_COMM_WORLD, &req);
+
+        printf("[Nonblocking] Rank 1 doing other work...\n*****\n");
+        MPI_Wait(&req, MPI_STATUS_IGNORE);
+        printf("[Nonblocking] Rank 1 received %d from rank 0\n", recv_msg);
+    }
+    MPI_Finalize();
+    return 0;
+}
+
+Sample Output
+[Blocking] Rank 0 sending 100 to rank 1
+[Blocking] Rank 0 done sending
+[Blocking] Rank 1 received 100 from rank 0
+
+[Nonblocking] Rank 1 doing other work...
+*****
+[Nonblocking] Rank 1 received 200 from rank 0
+[Nonblocking] Rank 0 sending 200 to rank 1
+[Nonblocking] Rank 0 doing other work...
+.....
+[Nonblocking] Rank 0 send completed
+
+Commands to Compile and Run (Ubuntu)
+sudo apt install mpich
+mpicc program10.c -o program10
+mpirun -np 2 ./program10
